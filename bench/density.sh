@@ -30,5 +30,12 @@ python3 "$HERE/rss_sample.py" "${PIDS[@]}" | tee "$OUT/density_${N}.txt"
 
 echo "[density] cleanup"
 kill "${PIDS[@]}" "$MOCK_PID" 2>/dev/null
+# straggler sweep: claude spawns node grandchildren that can orphan and pin RAM
+# (~1.1 GB each). Kill anything still pointed at our mock port, then confirm.
+pkill -f "127.0.0.1:${MOCK_PORT}" 2>/dev/null
+pkill -f "MOCK_PORT=${MOCK_PORT}.*mock_llm" 2>/dev/null
 wait 2>/dev/null
-echo "[density] done -> $OUT/density_${N}.txt"
+sleep 1
+STRAY=$(pgrep -f "127.0.0.1:${MOCK_PORT}|mock_llm.py" | wc -l | tr -d ' ')
+echo "[density] done -> $OUT/density_${N}.txt (stray procs remaining: $STRAY)"
+[ "$STRAY" -gt 0 ] && echo "[density] WARNING: $STRAY stray procs — run: pkill -f 127.0.0.1:${MOCK_PORT}"
