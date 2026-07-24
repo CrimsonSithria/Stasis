@@ -1,0 +1,10 @@
+# never commit captured traffic, logs, or bench artifacts — may hold prompt data
+poc/ledger.jsonl
+poc/*.log
+bench/results/
+bench/*.log
+*.env
+.env
+__pycache__/
+*.pyc
+.DS_Store
