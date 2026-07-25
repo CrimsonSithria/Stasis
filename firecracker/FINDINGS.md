@@ -44,3 +44,30 @@ Confirmed with a no-pause control (both calls deliver fine) vs pause (call#2 dea
 Try option 1 (TAP/TCP control channel) first — most likely to survive pause/resume,
 and it's the same pattern real deployments use. If TCP-over-TAP also breaks across
 pause, escalate to the snapshot+restore model (option 3).
+
+---
+
+## RESOLVED (2026-07-25): TCP-over-TAP control channel
+
+The vsock-doesn't-survive-pause wall is fixed by replacing vsock with a **TCP
+control channel over guest TAP networking** (host_ctl5.py + TCP guest_shim.py).
+
+- Host: `ip tuntap add tap0`, 172.16.0.1/24; firecracker `network-interfaces/eth0`.
+- Guest: `up_eth.py` sets eth0 172.16.0.2/24 via ioctl (no `ip` in image).
+- Control: guest shim opens ONE TCP conn per LLM call to 172.16.0.1:9000, sends the
+  request, and receives the response ON THE SAME CONNECTION — held across the pause.
+  **TCP survives firecracker pause/resume** (both held connections AND new post-resume
+  connects work), where vsock does not.
+
+### Proven: a real claude coding session, frozen at every LLM call
+```
+call#1 req 2342B  resp 34442B FROZEN 3071ms
+call#2 req 87799B resp 24575B FROZEN 2977ms
+call#3 req 88953B resp 10258B FROZEN 1891ms
+SESSION: 3 calls, wall 41.5s, frozen 7.9s (19% vCPU reclaimed while waiting)
+CODING DONE; fib.py exists: yes
+```
+The agent wrote and ran fib.py while paused (0 CPU) during each off-box DeepSeek call.
+19% reclaimed here reflects fast flash turns; long-wait workloads reclaim far more.
+
+host_ctl.py/2/3/4 + the vsock guest_shim are superseded by host_ctl5.py + the TCP shim.
