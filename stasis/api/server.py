@@ -7,6 +7,7 @@ An executor picks the run up out-of-band via the `on_run` hook.
 from __future__ import annotations
 
 import json
+import queue
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Optional
 
@@ -20,6 +21,12 @@ OnRun = Callable[[object, dict], None]
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    # Seconds to block on q.get before emitting an SSE heartbeat comment. The
+    # heartbeat write is what detects a client that disconnected uncleanly (the
+    # write raises BrokenPipeError), so the reader thread and its subscriber
+    # queue can never leak forever on a never-terminating run.
+    heartbeat_timeout: float = 15.0
 
     # Quieter logging; the caller can override.
     def log_message(self, *args):
@@ -95,7 +102,15 @@ class _Handler(BaseHTTPRequestHandler):
                 self._sse(ev)
             if not terminal:
                 while True:
-                    item = q.get()
+                    try:
+                        item = q.get(timeout=self.heartbeat_timeout)
+                    except queue.Empty:
+                        # No event for a while — poke the socket. On a dead
+                        # client this write raises BrokenPipeError, which breaks
+                        # us out so the finally can unsubscribe.
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                        continue
                     if item is _SENTINEL:
                         break
                     self._sse(item)

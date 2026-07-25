@@ -134,6 +134,43 @@ class ApiTestCase(unittest.TestCase):
         status, _ = self._get("/runs/nope/events")
         self.assertEqual(status, 404)
 
+    def test_subscriber_unregistered_on_client_disconnect(self):
+        # A run that never terminates: the SSE reader would block on q.get
+        # forever if it didn't heartbeat. Shrink the heartbeat so the dead-socket
+        # write fires quickly.
+        from stasis.api import server as server_mod
+
+        old_hb = server_mod._Handler.heartbeat_timeout
+        server_mod._Handler.heartbeat_timeout = 0.05
+        self.addCleanup(setattr, server_mod._Handler, "heartbeat_timeout", old_hb)
+
+        rec = self.store.create_run(["sleep", "100"])
+        run_id = rec.run_id
+
+        c = self._conn()
+        c.request("GET", f"/runs/{run_id}/events")
+        resp = c.getresponse()
+        self.assertEqual(resp.status, 200)
+
+        # subscribe() runs before the headers are sent, so by now the queue is
+        # registered.
+        self.assertEqual(len(self.store._subs[run_id]), 1)
+
+        # Disconnect uncleanly — drop the socket without draining the stream.
+        # Close the response too so the underlying fd is fully released (the
+        # response's makefile holds a ref; without this the peer never sees the
+        # close and no RST is sent).
+        resp.close()
+        c.close()
+
+        # A keepalive write soon hits the dead socket, raises BrokenPipeError,
+        # and the handler's finally unsubscribes. The subscriber set shrinks back.
+        deadline = time.time() + 5
+        while time.time() < deadline and len(self.store._subs[run_id]) != 0:
+            time.sleep(0.05)
+        self.assertEqual(len(self.store._subs[run_id]), 0,
+                         "subscriber leaked after client disconnect")
+
 
 if __name__ == "__main__":
     unittest.main()

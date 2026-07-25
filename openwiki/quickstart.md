@@ -16,7 +16,7 @@ High-level overview
 - Primary primitives (from README):
   - Continuation: a persisted pending external call bound to a snapshot (snapshot_id, request, stream_buffer).
   - Resurrectable connection: an in-guest socket bridged to the host so connections survive freeze/restore.
-- Status: early proof-of-concept — networking capture & replay is implemented in poc/; the snapshot/freeze engine (Firecracker orchestrator and vsock bridging) is not implemented here.
+- Status: early proof-of-concept — networking capture & replay is implemented in poc/. A Firecracker-backed snapshot substrate (FirecrackerBackend) is implemented in stasis/orchestrator/backends.py, but full end-to-end integration (vsock bridge, guest reattachment, control-plane glue, and production-grade secrets/storage) is still incomplete.
 
 What you can do with this repo now
 

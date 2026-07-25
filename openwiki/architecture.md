@@ -14,7 +14,7 @@ Logical components and where they'd live
 - Guest shim (PoC: poc/shim.py): a small HTTP proxy inside the guest that captures outbound LLM requests, writes continuation records to a ledger, then relays the call upstream and returns the response to the guest. It redacts secret headers before persisting them.
 - Ledger (PoC: poc/ledger.jsonl): append-only JSONL of captured continuations (redacted). Real implementation should store minimal metadata and a chunked stream buffer for SSE events.
 - Host executor (PoC replay: poc/replay.py): reads ledger records, injects secrets from a host vault or env, re-issues the request to the upstream provider, reassembles streamed replies if needed, and records the final result into the continuation's stream buffer.
-- Snapshot engine (missing): Firecracker/KVM-based snapshot orchestrator that performs microVM snapshotting, lifecycle management, and re-attachment of bridged connections. This is the main engineering work to be added.
+- Snapshot engine: A Firecracker-backed substrate is implemented in stasis/orchestrator/backends.py as FirecrackerBackend (and a LocalProcessBackend correctness harness). FirecrackerBackend provides launch(), snapshot(), kill(), restore(), and shutdown_all() to manage per-agent microVMs and their full snapshots. It requires a Linux host with /dev/kvm and a runnable firecracker binary; see the source for details and operational constraints (mem size, reflink rootfs copy, API socket handling). Full integration with a vsock-based bridge and guest reattachment remains to be added.
 - Bridge transport (missing): the vsock or re-attachable socket bridge that lets the guest's in-guest shim expose a service address that remains valid across restore.
 
 Security model and secrets handling

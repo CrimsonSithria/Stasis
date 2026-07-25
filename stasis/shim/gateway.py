@@ -26,6 +26,17 @@ def _prepend(first, rest):
     yield from rest
 
 
+def _looks_sse(chunk) -> bool:
+    """True iff the first response bytes look like a Server-Sent Events stream.
+
+    Anthropic/OpenAI streaming responses open with an `event:` or `data:` line;
+    non-streaming ("stream": false) responses are plain JSON.
+    """
+    if not chunk:
+        return False
+    return chunk[:6] == b"event:" or chunk[:5] == b"data:"
+
+
 def redact_headers(raw) -> dict:
     """Drop hop-by-hop headers and replace SECRET_HEADERS values with '<REDACTED>'.
 
@@ -45,7 +56,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     # Injected by make_handler().
     channel: ControlChannel = None            # type: ignore[assignment]
-    content_type: str = "text/event-stream"
+    # Content-Type used for a non-SSE (plain JSON) response. An SSE-looking
+    # response is relabeled text/event-stream on the fly.
+    content_type: str = "application/json"
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[shim] %s\n" % (fmt % args))
@@ -75,10 +88,16 @@ class _Handler(BaseHTTPRequestHandler):
             self._fail(502, f"control channel error: {e}")
             return
 
+        # Content-Type must reflect the actual upstream response: a streaming
+        # (SSE) reply opens with an `event:`/`data:` line; a non-streaming
+        # ("stream": false) reply is plain JSON and must NOT be mislabeled
+        # text/event-stream (OpenAI-style clients fronted here rely on this).
+        ctype = "text/event-stream" if (first is not _SENTINEL and _looks_sse(first)) else self.content_type
+
         # Stream back chunked so we neither buffer the whole SSE body nor need a
         # Content-Length up front.
         self.send_response(200)
-        self.send_header("Content-Type", self.content_type)
+        self.send_header("Content-Type", ctype)
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         try:
@@ -106,7 +125,7 @@ class _Handler(BaseHTTPRequestHandler):
     do_GET = _handle
 
 
-def make_handler(channel: ControlChannel, content_type: str = "text/event-stream"):
+def make_handler(channel: ControlChannel, content_type: str = "application/json"):
     """Build a handler class bound to a specific ControlChannel."""
     return type(
         "ShimHandler",
@@ -116,7 +135,7 @@ def make_handler(channel: ControlChannel, content_type: str = "text/event-stream
 
 
 def run(channel: ControlChannel, host: str = "127.0.0.1", port: int = 9911,
-        content_type: str = "text/event-stream") -> ThreadingHTTPServer:
+        content_type: str = "application/json") -> ThreadingHTTPServer:
     """Start (and return) the gateway server bound to `channel`. Blocks in serve_forever."""
     server = ThreadingHTTPServer((host, port), make_handler(channel, content_type))
     print(f"[shim] listening on {host}:{port}", flush=True)

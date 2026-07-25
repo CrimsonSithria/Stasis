@@ -148,21 +148,31 @@ class FirecrackerBackend(FreezeBackend):
         """Boot a microVM with its own rootfs copy; return its agent_id."""
         agent_id = agent_id or uuid.uuid4().hex[:12]
         proc, sock, vm_dir = self._spawn_fc(agent_id)
-        rootfs = os.path.join(vm_dir, "rootfs.ext4")
-        # per-VM rootfs so concurrent guests don't corrupt a shared image
-        # (reflink where the FS supports it; falls back to a full copy).
+        # If any config step fails, don't leak the firecracker process (a leaked
+        # VM pins RAM — the exact thing this project exists to avoid).
         try:
-            subprocess.run(["cp", "--reflink=auto", self.rootfs_path, rootfs], check=True)
+            rootfs = os.path.join(vm_dir, "rootfs.ext4")
+            # per-VM rootfs so concurrent guests don't corrupt a shared image
+            # (reflink where the FS supports it; falls back to a full copy).
+            try:
+                subprocess.run(["cp", "--reflink=auto", self.rootfs_path, rootfs], check=True)
+            except Exception:
+                shutil.copyfile(self.rootfs_path, rootfs)
+            _fc_api(sock, "PUT", "/boot-source",
+                    {"kernel_image_path": self.kernel_path, "boot_args": self.boot_args})
+            _fc_api(sock, "PUT", "/drives/rootfs",
+                    {"drive_id": "rootfs", "path_on_host": rootfs,
+                     "is_root_device": True, "is_read_only": False})
+            _fc_api(sock, "PUT", "/machine-config",
+                    {"vcpu_count": self.vcpus, "mem_size_mib": self.mem_mib})
+            _fc_api(sock, "PUT", "/actions", {"action_type": "InstanceStart"})
         except Exception:
-            shutil.copyfile(self.rootfs_path, rootfs)
-        _fc_api(sock, "PUT", "/boot-source",
-                {"kernel_image_path": self.kernel_path, "boot_args": self.boot_args})
-        _fc_api(sock, "PUT", "/drives/rootfs",
-                {"drive_id": "rootfs", "path_on_host": rootfs,
-                 "is_root_device": True, "is_read_only": False})
-        _fc_api(sock, "PUT", "/machine-config",
-                {"vcpu_count": self.vcpus, "mem_size_mib": self.mem_mib})
-        _fc_api(sock, "PUT", "/actions", {"action_type": "InstanceStart"})
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            raise
         self._vms[agent_id] = {"proc": proc, "sock": sock, "dir": vm_dir}
         return agent_id
 

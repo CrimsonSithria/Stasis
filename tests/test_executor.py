@@ -8,7 +8,7 @@ from stasis.types import Continuation
 from stasis.executor.ledger import Ledger
 from stasis.executor.creds import EnvCredentialProvider
 from stasis.executor import executor
-from stasis.executor.executor import complete, TransientError
+from stasis.executor.executor import complete, make_completer, TransientError
 
 
 def _cont(**kw):
@@ -138,6 +138,35 @@ class TestExecutorRetry(unittest.TestCase):
             )
         finally:
             urllib.request.urlopen = orig
+
+
+class TestMakeCompleter(unittest.TestCase):
+    def test_binds_creds_into_one_arg_callable(self):
+        # make_completer must satisfy the orchestrator's Completer contract:
+        # Callable[[Continuation], bytes]. It binds creds (and transport knobs)
+        # so the returned callable takes exactly one Continuation argument.
+        seen_headers = {}
+
+        def transport(url, data, headers, timeout):
+            seen_headers.update(headers)
+            return b"COMPLETED-BODY"
+
+        completer = make_completer(
+            _FakeCreds(),
+            transport=transport,
+            base_delay=0,
+            sleep=lambda _s: None,
+        )
+
+        out = completer(_cont())          # exactly one positional Continuation
+        self.assertIsInstance(out, bytes)
+        self.assertEqual(out, b"COMPLETED-BODY")
+        # creds were injected through the bound complete() call
+        self.assertEqual(seen_headers["x-api-key"], "injected")
+
+        # and it genuinely accepts a single argument (no creds needed at call time)
+        with self.assertRaises(TypeError):
+            completer(_cont(), object())
 
 
 if __name__ == "__main__":

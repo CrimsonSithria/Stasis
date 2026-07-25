@@ -86,6 +86,33 @@ class GatewayStreamingTest(unittest.TestCase):
         self.assertEqual(cont.headers["anthropic-version"], "2023-06-01")
         self.assertNotIn("<REDACTED>", str(cont.body))  # body untouched
 
+    def _content_type_for(self, chunks):
+        channel = FakeChannel(chunks)
+        host, port = self._serve(channel)
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        conn.request("POST", "/v1/messages", body=b'{"messages":[]}', headers={
+            "content-type": "application/json",
+        })
+        resp = conn.getresponse()
+        ctype = resp.getheader("Content-Type")
+        resp.read()
+        conn.close()
+        return ctype
+
+    def test_non_stream_json_response_labeled_application_json(self):
+        # "stream": false -> upstream returns plain JSON, not an event-stream.
+        chunks = [b'{"id":"msg_1","content":[{"type":"text","text":"hi"}]}']
+        self.assertEqual(self._content_type_for(chunks), "application/json")
+
+    def test_sse_response_labeled_event_stream(self):
+        # A streaming reply opens with an SSE `event:` line.
+        chunks = [b"event: message_start\n\n", b"data: done\n\n"]
+        self.assertEqual(self._content_type_for(chunks), "text/event-stream")
+
+    def test_sse_response_starting_with_data_labeled_event_stream(self):
+        chunks = [b"data: {\"type\":\"ping\"}\n\n"]
+        self.assertEqual(self._content_type_for(chunks), "text/event-stream")
+
 
 class WireFrameTest(unittest.TestCase):
     def test_encode_decode_roundtrip_preserves_body_and_redaction(self):

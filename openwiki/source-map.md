@@ -16,7 +16,7 @@ bench/
 - bench/rss_sample.py — helper for aggregating RSS across process trees.
 
 Where to extend
-- engine/ or host/ — suggested new directory for the snapshot orchestrator and bridge (not present yet). The main work to implement Stasis is here.
+- stasis/orchestrator/backends.py — contains two freeze substrates: LocalProcessBackend (SIGSTOP/SIGCONT correctness harness) and FirecrackerBackend (a Firecracker microVM-based RAM-freeing substrate). FirecrackerBackend implements launch/snapshot/kill/restore and requires a runnable firecracker binary and /dev/kvm. See that file for operational details and constraints.
 - docs/ or openwiki/ — this OpenWiki contains the initial documentation; extend with runbooks and design docs as the snapshot engine is added.
 
 Useful quick grep targets

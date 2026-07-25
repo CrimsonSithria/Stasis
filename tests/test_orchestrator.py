@@ -114,17 +114,14 @@ class FreezeThawCycleTest(unittest.TestCase):
 
 
 class FirecrackerBackendTest(unittest.TestCase):
-    def test_methods_raise_not_implemented_with_helpful_message(self):
-        be = FirecrackerBackend()
-        for call in (
-            lambda: be.snapshot("x"),
-            lambda: be.kill("x"),
-            lambda: be.restore("ref"),
-            lambda: be.is_quiescent("x"),
-        ):
-            with self.assertRaises(NotImplementedError) as ctx:
-                call()
-            self.assertIn("KVM host", str(ctx.exception))
+    def test_requires_firecracker_kernel_rootfs(self):
+        # FirecrackerBackend is now a real KVM backend (see firecracker/host_ctl5.py
+        # for the validated end-to-end path); it requires firecracker_bin, kernel,
+        # and rootfs. The full lifecycle is exercised on a KVM host, not in unit CI.
+        with self.assertRaises(TypeError):
+            FirecrackerBackend()
+        be = FirecrackerBackend("/bin/firecracker", "/vmlinux", "/rootfs.ext4")
+        self.assertTrue(be.is_quiescent("x"))  # v1: always safe to freeze
 
 
 if __name__ == "__main__":

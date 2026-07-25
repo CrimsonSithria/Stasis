@@ -3,6 +3,7 @@ call with real credentials, retrying transient failures, and buffer the full
 response (which may be an SSE event-stream) as raw bytes."""
 from __future__ import annotations
 
+import functools
 import socket
 import ssl
 import time
@@ -68,3 +69,13 @@ def complete(
                 break
             sleep(base_delay * (2 ** attempt))
     raise last_exc
+
+
+def make_completer(creds: CredentialProvider, **kw):
+    """Adapt `complete` into the orchestrator's `Completer` contract.
+
+    The orchestrator expects `Callable[[Continuation], bytes]`, but `complete`
+    also needs a CredentialProvider (and optional knobs). Bind them here so the
+    result takes exactly one Continuation argument.
+    """
+    return functools.partial(complete, creds=creds, **kw)
