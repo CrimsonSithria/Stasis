@@ -20,6 +20,12 @@ from stasis.types import SECRET_HEADERS, ControlChannel, Continuation
 HOP_BY_HOP = frozenset({"host", "content-length", "connection", "accept-encoding"})
 
 
+def _prepend(first, rest):
+    """Yield an already-pulled first item, then the remainder of a generator."""
+    yield first
+    yield from rest
+
+
 def redact_headers(raw) -> dict:
     """Drop hop-by-hop headers and replace SECRET_HEADERS values with '<REDACTED>'.
 
@@ -57,8 +63,14 @@ class _Handler(BaseHTTPRequestHandler):
         )
         self.log_message("FREEZE %s (%d bytes) id=%s", cont.path, len(body), cont.id)
 
+        # send_freeze is a lazy generator: the socket connect/send only runs on
+        # the first next(). PRIME it here, inside the try, so a control-channel
+        # failure (orchestrator down, socket missing) becomes a clean 502 BEFORE
+        # we commit a 200 — otherwise the agent gets 200 + a truncated body.
+        _SENTINEL = object()
         try:
             stream = self.channel.send_freeze(cont)
+            first = next(stream, _SENTINEL)
         except Exception as e:  # boundary: control channel unreachable
             self._fail(502, f"control channel error: {e}")
             return
@@ -70,12 +82,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         try:
-            for chunk in stream:
-                if not chunk:
-                    continue
-                self.wfile.write(b"%X\r\n" % len(chunk))
-                self.wfile.write(chunk)
-                self.wfile.write(b"\r\n")
+            if first is not _SENTINEL:
+                for chunk in _prepend(first, stream):
+                    if not chunk:
+                        continue
+                    self.wfile.write(b"%X\r\n" % len(chunk))
+                    self.wfile.write(chunk)
+                    self.wfile.write(b"\r\n")
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except Exception as e:

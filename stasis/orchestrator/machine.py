@@ -74,16 +74,24 @@ class Orchestrator:
         self.state = FROZEN
         self._emit("frozen", snapshot_ref)
 
+        # Complete the continuation off-box. CRITICAL: the agent is SIGSTOP'd /
+        # snapshot-killed right now — if the completer raises (transient network,
+        # bad/expired key), we MUST still thaw it or the process is stranded
+        # frozen forever. Restore in a finally, always.
         cont.status = "completing"
-        response = self.completer(cont)
-        cont.response = response
-        cont.status = "complete"
-        self._emit("completed", cont.id)
-
-        # Thaw: restore and return to RUNNING.
-        restored_id = self.backend.restore(snapshot_ref)
-        self._emit("restored", restored_id)
-        self.state = RUNNING
-        self._emit("running", restored_id)
+        try:
+            response = self.completer(cont)
+            cont.response = response
+            cont.status = "complete"
+            self._emit("completed", cont.id)
+        except Exception as e:
+            cont.status = "failed"
+            self._emit("completion_failed", f"{type(e).__name__}: {e}")
+            raise
+        finally:
+            restored_id = self.backend.restore(snapshot_ref)
+            self._emit("restored", restored_id)
+            self.state = RUNNING
+            self._emit("running", restored_id)
 
         return response
