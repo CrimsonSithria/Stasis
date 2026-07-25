@@ -24,7 +24,8 @@ class H(BaseHTTPRequestHandler):
             log("sent; awaiting response")
             rl=int.from_bytes(readn(vs,4),"big"); resp=readn(vs,rl); vs.close()
             log(f"got response {len(resp)}B")
-            self.send_response(200); self.send_header("Content-Type","application/json")
+            ct="text/event-stream" if resp[:6]==b"event:" or resp[:5]==b"data:" else "application/json"
+            self.send_response(200); self.send_header("Content-Type",ct)
             self.send_header("Content-Length",str(len(resp))); self.end_headers(); self.wfile.write(resp)
         except Exception as e:
             log("ERROR: "+repr(e)+"\n"+traceback.format_exc())

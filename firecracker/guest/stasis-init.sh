@@ -1,15 +1,11 @@
 #!/bin/bash
 mount -t devtmpfs dev /dev 2>/dev/null || true
 mount -t proc proc /proc 2>/dev/null || true
-python3 /opt/stasis/up_lo.py
+python3 /opt/stasis/up_lo.py 2>/dev/null
 exec > /dev/ttyS0 2>&1
-echo "=== GUEST BOOT (freeze test) ==="
-python3 /opt/stasis/guest_shim.py > /tmp/shim.log 2>&1 &
+echo "=== GUEST: real claude coding session (as non-root) ==="
+python3 /opt/stasis/guest_shim.py > /dev/null 2>&1 &
 sleep 2
-echo "shim proc: $(pgrep -f guest_shim || echo NONE)"
-echo "guest making LLM call through shim..."
-RAW=$(curl -s -m 60 -X POST http://127.0.0.1:8080/v1/messages -H "content-type: application/json" -d "{\"model\":\"claude-3\",\"max_tokens\":60,\"messages\":[{\"role\":\"user\",\"content\":\"reply with exactly: STASIS-FROZEN-OK\"}]}")
-echo "RAW RESPONSE: [${RAW:0:300}]"
-echo "SHIM LOG:"; cat /tmp/shim.log 2>/dev/null | head -20
-echo "=== GUEST DONE ==="
+su agent -c 'cd /tmp && ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_AUTH_TOKEN=dummy ANTHROPIC_MODEL=deepseek-v4-flash ANTHROPIC_SMALL_FAST_MODEL=deepseek-v4-flash claude -p "Create /tmp/fib.py with a memoized fibonacci function plus a line printing fib(10), then run python3 /tmp/fib.py and tell me the output." --permission-mode bypassPermissions 2>&1 | tail -6'
+echo "=== CODING DONE; fib.py exists: $(test -f /tmp/fib.py && echo yes || echo no) ==="
 exec sleep infinity
