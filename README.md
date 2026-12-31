@@ -34,24 +34,28 @@ black boxes (`claude -p`, `codex exec`, closed harnesses) you cannot rewrite as 
 
 ## Status
 
-Early. Proof-of-concept validates the networking half end-to-end (see `poc/`). The freeze
-engine (Firecracker snapshot orchestrator, guest shim, vsock bridge) is the work ahead.
+Working v1 engine and KVM Firecracker validation on `main`:
 
-### Proven so far (`poc/`)
-
-- **Capture** — a real, unmodified `claude -p` pointed at a local shim via
-  `ANTHROPIC_BASE_URL`; its LLM call is captured as a re-issuable continuation record
-  (credentials redacted) and relayed upstream. The agent completes, none the wiser.
-- **Independent completion** — the executor (`replay.py`) re-issues a captured continuation
-  *after the agent process is gone*, injecting the key from env (never the ledger), and
-  reassembles the streamed reply. Real `200` from Anthropic. The call outlives the caller.
+- **Capture & independent completion (`poc/`)** — a real, unmodified `claude -p` pointed at a
+  local shim via `ANTHROPIC_BASE_URL`; its LLM call is captured as a re-issuable continuation
+  record (credentials redacted) and relayed upstream. `replay.py` re-issues a captured
+  continuation *after the agent process is gone*, injecting the key from env (never the
+  ledger), and reassembles the streamed reply. Real `200` from Anthropic.
+- **v1 runtime engine (`stasis/` + `tests/`)** — shim gateway and control channel, off-box
+  executor with credential injection and continuation ledger, orchestrator state machine with
+  `FirecrackerBackend`, and a control-plane HTTP/SSE API (`python3 -m unittest discover -s tests`).
+- **Real KVM validation (`firecracker/`)** — `FirecrackerBackend` drives full
+  `launch → snapshot → kill → restore` cycles on Firecracker (`5 VMs: 463 MB RAM live → 0 MB
+  frozen` on disk). Multi-call pause/resume freezing of a real `claude` coding session works
+  across every LLM call using a TCP-over-TAP control channel (see `firecracker/FINDINGS.md` for
+  the vsock pause/resume diagnosis and fix).
 
 ### Baseline (`bench/`)
 
 A `claude -p` agent costs **~1.1 GB RSS while merely waiting** on an LLM call. 100 unfrozen
-agents ≈ 114 GB — they can't fit on a small box. That gap is what Stasis closes. The
-`bench/` harness measures agents-per-GB against a mock slow-LLM; the frozen "after" number
-lands once the snapshot engine exists (needs a KVM host — bare metal or `*.metal`).
+agents ≈ 114 GB — they can't fit on a small box. That gap is what Stasis closes. `bench/`
+includes both the unfrozen density harness and `bench/fc_backend_test.py` for timing real
+Firecracker snapshot/kill/restore cycles on a KVM host.
 
 ## Requirements
 
